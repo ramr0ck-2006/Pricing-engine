@@ -1,29 +1,37 @@
 import pandas as pd
 import numpy as np
+from statsmodels.tsa.holtwinters import ExponentialSmoothing
 from datetime import datetime, timedelta
+import random
+
+def generate_historical_demand(device_model: str, days=180):
+    """Simulate realistic daily demand history (or load from DB)"""
+    np.random.seed(hash(device_model) % 2**32)
+    dates = [datetime.now().date() - timedelta(days=i) for i in range(days, 0, -1)]
+    base = 10 + 5 * np.sin(np.linspace(0, 4*np.pi, days))  # weekly seasonality
+    trend = np.linspace(1.0, 0.8, days)  # decreasing trend
+    noise = np.random.normal(0, 2, days)
+    demand = (base * trend + noise).clip(1, None).astype(int)
+    return pd.Series(demand, index=pd.DatetimeIndex(dates))
 
 def forecast_demand(device_model: str, days_ahead: int = 30):
-    """
-    Simple demand forecast based on historical daily sales of similar devices.
-    Returns list of dicts with date and predicted demand.
-    """
-    # For portfolio demo, generate a realistic curve: weekly seasonality + decay
-    np.random.seed(hash(device_model) % 2**32)
+    # Get historical demand (replace with DB query later)
+    hist = generate_historical_demand(device_model, days=90)
     
+    # Fit ETS model
+    model = ExponentialSmoothing(hist, trend='add', seasonal='add', seasonal_periods=7)
+    fitted = model.fit()
+    forecast = fitted.forecast(days_ahead)
+    
+    # Build response
     today = datetime.now().date()
-    dates = [today + timedelta(days=i) for i in range(1, days_ahead+1)]
-    
-    base_demand = np.random.uniform(5, 30)  # avg daily demand
-    trend = np.linspace(1.0, 0.85, days_ahead)  # gradual decline
-    weekly_pattern = 1 + 0.2 * np.sin(np.arange(days_ahead) * 2 * np.pi / 7)
-    noise = np.random.normal(1, 0.05, days_ahead)
-    
-    demands = (base_demand * trend * weekly_pattern * noise).round().astype(int)
-    demands = np.maximum(demands, 1)  # at least 1 unit
-    
-    forecast = [
-        {"date": d.isoformat(), "predicted_demand": int(demands[i]),
-         "lower_bound": int(demands[i] * 0.7), "upper_bound": int(demands[i] * 1.3)}
-        for i, d in enumerate(dates)
-    ]
-    return forecast
+    forecast_list = []
+    for i, pred in enumerate(forecast):
+        d = today + timedelta(days=i+1)
+        forecast_list.append({
+            "date": d.isoformat(),
+            "predicted_demand": int(round(pred)),
+            "lower_bound": int(round(pred * 0.7)),
+            "upper_bound": int(round(pred * 1.3))
+        })
+    return forecast_list
